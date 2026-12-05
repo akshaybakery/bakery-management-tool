@@ -1,0 +1,15 @@
+{
+  "name": "akshay-erp-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/api.test.mjs",
+    "deploy": "wrangler d1 migrations apply akshay-erp --remote && wrangler deploy",
+    "test:app": "node test/app.e2e.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "^4.20260730.0",
+    "wrangler": "^4",
+    "playwright": "^1"
+  }
+}
