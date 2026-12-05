@@ -509,11 +509,11 @@ function flushOfflineQueue(){
 }
 window.addEventListener('online',function(){toast('\u2705 Back online');flushOfflineQueue()});
 window.addEventListener('offline',function(){toast('\u26A0\uFE0F Offline \u2014 saves will queue')});
-// Session timeout (30 min inactivity)
+// Session timeout (2 h inactivity) — unsaved entries are kept on the phone and restored after login
 var _sessionTimer=null;
 function resetSessionTimer(){
   if(_sessionTimer)clearTimeout(_sessionTimer);
-  if(S.screen==='app')_sessionTimer=setTimeout(function(){if(hasUnsavedFormData()){toast('\u26A0\uFE0F Session expiring soon \u2014 save your work!');_sessionTimer=setTimeout(function(){resetAppSession('\u23F0 Session expired \u2014 please login again')},2*60*1000);return}resetAppSession('\u23F0 Session expired \u2014 please login again')},30*60*1000)
+  if(S.screen==='app')_sessionTimer=setTimeout(function(){if(hasUnsavedFormData()){toast('\u26A0\uFE0F Session expiring soon \u2014 save your work!');_sessionTimer=setTimeout(function(){resetAppSession('\u23F0 Session expired \u2014 please login again')},2*60*1000);return}resetAppSession('\u23F0 Session expired \u2014 please login again')},2*60*60*1000)
 }
 ['click','touchstart','keydown'].forEach(function(ev){document.addEventListener(ev,resetSessionTimer,{passive:true})});
 // Auto-sync: refresh data every 2 minutes so changes from other logins are visible
@@ -620,12 +620,17 @@ function callApi(action,params,body){
       }
       return r.text();
     }).then(function(t){
-      try{var d=JSON.parse(t);if(!d.success&&d.error)throw new Error(d.error);return d}
+      // Parse first; only a non-JSON reply means a network/redirect problem.
+      // Server errors (e.g. "Authentication required") must reach the caller unchanged.
+      var d;
+      try{d=JSON.parse(t)}
       catch(e){
         var m=t.match(/href="([^"]+)"/);
-        if(m){var rurl=m[1].replace(/&amp;/g,'&');return fetch(rurl).then(function(r2){return r2.json()})}
+        if(m){var rurl=m[1].replace(/&amp;/g,'&');return fetch(rurl).then(function(r2){return r2.json()}).then(function(d2){if(d2&&!d2.success&&d2.error)throw new Error(d2.error);return d2})}
         throw new Error('Request failed. Check internet and try again.')
       }
+      if(!d.success&&d.error)throw new Error(d.error);
+      return d
     })
   }
   // Retry once on network failure
@@ -3760,7 +3765,7 @@ function bindEvents(){
       var capPrev=document.getElementById('loginCapPreview');if(capPrev){capPrev.style.display='block';var img=document.getElementById('loginClockPhoto');if(img)img.src=selfie}
       var entry={empId:emp.id,empName:emp.name,action:action,lat:gps.lat,lng:gps.lng,gpsAccuracy:gps.accuracy,selfie:selfie,shop:emp.shop!=null?emp.shop:0,shopName:emp.shop==0?'Highway':emp.shop==1?'Mainroad':'Unknown'};
       toast('\u23F3 Saving...');
-      return fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'saveAttendance',body:entry})}).then(function(r){return r.json()});
+      return fetch(API+'?action=saveAttendance',{method:'POST',body:JSON.stringify(entry),redirect:'follow'}).then(function(r){return r.json()});
     }).then(function(resp){
       if(resp.error){throw new Error(resp.error)}
       toast('\u2705 '+(action==='clockIn'?'Clocked In':'Clocked Out')+' successfully!');
@@ -3776,10 +3781,10 @@ function bindEvents(){
   var lco=document.getElementById('loginClockOut');if(lco)lco.onclick=function(){doLoginClock('clockOut')};
   var pi=document.getElementById('pinInp');if(pi)pi.oninput=function(e){S.pinVal=e.target.value};
   var pc=document.getElementById('pinCancel');if(pc)pc.onclick=function(){S.pinShow=false;render()};
-  var pk=document.getElementById('pinOk');if(pk)pk.onclick=function(){callApi('verifyPin',{pin:S.pinVal,role:S.pinRole}).then(function(r){if(r.valid&&r.token){setAuthToken(r.token);S.pinShow=false;if(S.pinRole==='owner'){S.role='owner';S.staffShop=-1;S.shop=0}else if(S.pinRole==='highway'){S.role='staff';S.staffShop=0;S.shop=0}else if(S.pinRole==='mainroad'){S.role='staff';S.staffShop=1;S.shop=1}else if(S.pinRole==='production'){S.role='production';S.staffShop=-1;S.shop=0}else if(S.pinRole==='ordering'){S.role='ordering';S.staffShop=-1;S.shop=0}else if(S.pinRole==='hr'){S.role='hr';S.staffShop=-1;S.shop=0}S.screen='app';S.tab=0;startAutoSync();doFetch()}else{S.pinErr=r.locked?r.message:'Wrong password';S.pinVal='';render()}}).catch(function(e){S.pinErr=e.message;render()})};
+  var pk=document.getElementById('pinOk');if(pk)pk.onclick=function(){callApi('verifyPin',{pin:S.pinVal,role:S.pinRole}).then(function(r){if(r.valid&&r.token){setAuthToken(r.token);S.pinShow=false;if(S.pinRole==='owner'){S.role='owner';S.staffShop=-1;S.shop=0}else if(S.pinRole==='highway'){S.role='staff';S.staffShop=0;S.shop=0}else if(S.pinRole==='mainroad'){S.role='staff';S.staffShop=1;S.shop=1}else if(S.pinRole==='production'){S.role='production';S.staffShop=-1;S.shop=0}else if(S.pinRole==='ordering'){S.role='ordering';S.staffShop=-1;S.shop=0}else if(S.pinRole==='hr'){S.role='hr';S.staffShop=-1;S.shop=0}S.screen='app';S.tab=0;afterLogin();startAutoSync();doFetch()}else{S.pinErr=r.locked?r.message:'Wrong password';S.pinVal='';render()}}).catch(function(e){S.pinErr=e.message;render()})};
   document.querySelectorAll('[data-tab]').forEach(function(b){b.onclick=function(){var newTab=parseInt(b.dataset.tab);var isOrdTab=(S.role==='ordering'&&newTab===0)||(S.role==='staff'&&newTab===3)||(S.role==='owner'&&newTab===8);if(isOrdTab&&S.tab!==newTab)loadOrderItemsFromSaved();S.tab=newTab;if((S.role==='owner'||S.role==='staff')&&S.tab===(S.role==='staff'?1:0))loadForm();render()}});
   var sy=document.getElementById('btnSync');if(sy)sy.onclick=function(){doFetch()};
-  var lo=document.getElementById('btnLogout');if(lo)lo.onclick=function(){if(hasUnsavedFormData()&&!confirm('You have unsaved data. Discard and logout?'))return;resetAppSession()};
+  var lo=document.getElementById('btnLogout');if(lo)lo.onclick=function(){if(hasUnsavedFormData()&&!confirm('You have unsaved data. Discard and logout?'))return;_logoutRequested=true;resetAppSession()};
   var di=document.getElementById('dateInp');if(di)di.onchange=function(e){S.date=e.target.value;loadForm();render()};
   var si2=document.getElementById('shopInp');if(si2)si2.onchange=function(e){S.shop=parseInt(e.target.value);loadForm();render()};
   var ui=document.getElementById('upiInp');if(ui)ui.oninput=function(e){S.upi=parseInt(e.target.value)||0};
@@ -4568,6 +4573,142 @@ function bindEvents(){
     appBody.addEventListener('touchend',function(){if(_ptrActive){_ptrActive=false;_ptrStart=0;doFetch()}else{_ptrStart=0}},{passive:true});
   }
 }
+
+/* ─── Session persistence & draft autosave ───────────────────────────────────
+ * - Login survives a page refresh / app restart (up to 24 h, same as the server).
+ * - Everything typed is kept on this phone: saved ~1.5 s after each change, every
+ *   minute, and when the app goes to the background. After a refresh, a crash,
+ *   an expired login or a pull-to-refresh, unsaved entries come back.
+ * - A draft is cleared only when it has been saved to the server, or when the user
+ *   presses Logout and confirms "discard".
+ */
+var SESSION_KEY='akb_session_v1',DRAFT_PREFIX='akb_draft_v1:';
+var SESSION_MAX_MS=24*60*60*1000,DRAFT_MAX_MS=18*60*60*1000;
+var DRAFT_VIEW_KEYS=['tab','hrTab','shop','date','ordShop','grnShop','wastShop','advShop','orderDate','reportDate'];
+var DRAFT_DATA_KEYS=['oc','cc','upi','billed','walk','exps','goodsIn','prodOrders','rawMats','notes','cashRetained','giType','rcpForm','rcpAdding','ordItems','grnType','grnItems','advDate','advCust','advProd','advQty','advUnit','advCat','advNotes','advItems','wastItems','empForm','empEditing','leaveForm'];
+var _draftReady=false,_pendingDraft=null,_pendingDom=null,_draftTimer=null,_dirty=false,_refreshing=false,_logoutRequested=false;
+function _readJSON(k){try{var v=localStorage.getItem(k);return v?JSON.parse(v):null}catch(e){return null}}
+function _clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v))}
+function draftKey(){return DRAFT_PREFIX+(S.role||'')+':'+S.staffShop}
+function persistSession(){
+  if(S.screen!=='app'||!S.role)return;var tok=getAuthToken();if(!tok)return;
+  var cur=_readJSON(SESSION_KEY);var started=cur&&cur.token===tok?cur.startedAt:Date.now();
+  safeLSSet(SESSION_KEY,JSON.stringify({token:tok,role:S.role,staffShop:S.staffShop,pinRole:S.pinRole,startedAt:started}));
+}
+function clearStoredSession(){try{localStorage.removeItem(SESSION_KEY)}catch(e){}}
+function captureDom(){
+  var out={};var els=document.querySelectorAll('#app input[id],#app textarea[id],#app select[id]');
+  for(var i=0;i<els.length;i++){var el=els[i];
+    if(el.type==='password'||el.type==='file'||el.type==='hidden'||/pin/i.test(el.id))continue;
+    if(el.type==='checkbox'||el.type==='radio'){out[el.id]={c:el.checked};continue}
+    if(String(el.value).length<=5000)out[el.id]={v:el.value};
+  }
+  return out;
+}
+function saveDraftNow(){
+  if(!_draftReady||S.screen!=='app'||!S.role)return;
+  var view={},data={},i;
+  for(i=0;i<DRAFT_VIEW_KEYS.length;i++)if(S[DRAFT_VIEW_KEYS[i]]!==undefined)view[DRAFT_VIEW_KEYS[i]]=S[DRAFT_VIEW_KEYS[i]];
+  for(i=0;i<DRAFT_DATA_KEYS.length;i++)if(S[DRAFT_DATA_KEYS[i]]!==undefined)data[DRAFT_DATA_KEYS[i]]=S[DRAFT_DATA_KEYS[i]];
+  safeLSSet(draftKey(),JSON.stringify({at:Date.now(),day:today(),dirty:_dirty,view:view,data:data,dom:captureDom()}));
+  persistSession();
+}
+function scheduleDraftSave(){if(_draftTimer)clearTimeout(_draftTimer);_draftTimer=setTimeout(saveDraftNow,1500)}
+function loadDraftForRole(){
+  var d=_readJSON(draftKey());
+  if(!d||!d.at||Date.now()-d.at>DRAFT_MAX_MS||d.day!==today()){try{localStorage.removeItem(draftKey())}catch(e){}return null}
+  return d;
+}
+/* Called right after a successful PIN login (see pinOk handler). */
+function afterLogin(){_draftReady=false;_pendingDraft=loadDraftForRole();if(!_pendingDraft)_draftReady=true;persistSession()}
+
+/* Mark the form dirty on any typing inside the app. */
+function _onUserInput(e){var t=e.target;if(S.screen!=='app'||!t||!t.closest||!t.closest('#app'))return;if(t.id&&/pin/i.test(t.id))return;_dirty=true;scheduleDraftSave()}
+document.addEventListener('input',_onUserInput,true);
+document.addEventListener('change',_onUserInput,true);
+
+/* A successful save to the server means the typed data is safe: clear the dirty flag. */
+var _origCallApi=callApi;
+callApi=function(action,params,body){
+  var p=_origCallApi(action,params,body);
+  if(action==='save'&&body&&body.type!=='activityLog'){p.then(function(){_dirty=false;scheduleDraftSave()},function(){})}
+  return p;
+};
+
+/* Refresh (pull-down / auto-sync / after save) must never wipe unsaved typing. */
+var _origDoFetch=doFetch;
+doFetch=function(){_refreshing=true;return _origDoFetch.apply(this,arguments)};
+
+var _origLoadForm=loadForm;
+loadForm=function(){
+  var keep=null,i;
+  if(_refreshing&&_dirty&&_draftReady){keep={data:{},dom:captureDom(),date:S.date,shop:S.shop};for(i=0;i<DRAFT_DATA_KEYS.length;i++)keep.data[DRAFT_DATA_KEYS[i]]=_clone(S[DRAFT_DATA_KEYS[i]])}
+  _refreshing=false;
+  _origLoadForm.apply(this,arguments);
+  if(keep&&keep.date===S.date&&keep.shop===S.shop){
+    for(var k in keep.data)if(keep.data[k]!==undefined)S[k]=keep.data[k];
+    _pendingDom=keep.dom;
+  }
+  if(_pendingDraft&&S.screen==='app'){
+    var d=_pendingDraft;_pendingDraft=null;
+    var reload=(d.view.date&&d.view.date!==S.date)||(d.view.shop!==undefined&&d.view.shop!==S.shop);
+    for(var v in d.view)S[v]=d.view[v];
+    if(S.staffShop>=0)S.shop=S.staffShop; // shop staff stay locked to their shop
+    if(reload)_origLoadForm.apply(this,arguments);
+    if(d.dirty){
+      for(var dk in d.data)S[dk]=_clone(d.data[dk]);
+      _pendingDom=d.dom||{};_dirty=true;
+      setTimeout(function(){toast('♻️ Restored your unsaved entries — please check and save')},300);
+    }
+    if(!_pendingDom)_draftReady=true;
+  }
+};
+
+function _applyDom(dom){
+  var ids=Object.keys(dom||{});if(!ids.length)return;
+  function setAll(fire){
+    for(var i=0;i<ids.length;i++){var el=document.getElementById(ids[i]);var d=dom[ids[i]];if(!el||!d)continue;
+      if('c' in d){if(el.checked!==d.c){el.checked=d.c;if(fire)el.dispatchEvent(new Event('change',{bubbles:true}))}}
+      else if(el.value!==d.v){el.value=d.v;if(fire){el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}}
+    }
+  }
+  setAll(false); // put values back
+  setAll(true);  // let the app's own handlers pick them up
+  setAll(false); // re-apply anything a re-render reset
+}
+var _origRender=render;
+render=function(){
+  _origRender.apply(this,arguments);
+  if(_pendingDom&&S.screen==='app'&&!S.loading){var dom=_pendingDom;_pendingDom=null;_applyDom(dom);_draftReady=true;scheduleDraftSave();return}
+  if(_draftReady)scheduleDraftSave();
+};
+
+/* Logout / session expiry: keep unsaved work unless the user chose to discard it. */
+var _origReset=resetAppSession;
+resetAppSession=function(msg){
+  if(_logoutRequested){
+    try{localStorage.removeItem(draftKey())}catch(e){}
+    try{var tok=getAuthToken();if(tok)fetch(API+'?action=logout&token='+encodeURIComponent(tok)).catch(function(){})}catch(e){}
+  }else if(S.screen==='app'&&S.role){saveDraftNow()}
+  _logoutRequested=false;_draftReady=false;_pendingDraft=null;_pendingDom=null;_dirty=false;
+  clearStoredSession();
+  return _origReset.apply(this,arguments);
+};
+
+setInterval(saveDraftNow,60*1000);
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')saveDraftNow()});
+window.addEventListener('pagehide',saveDraftNow);
+
+/* On startup: if this phone was logged in, continue where it left off. */
+(function restoreSession(){
+  var sess=_readJSON(SESSION_KEY);
+  if(!sess||!sess.token||!sess.role||!sess.startedAt||Date.now()-sess.startedAt>SESSION_MAX_MS){clearStoredSession();return}
+  setAuthToken(sess.token);
+  S.role=sess.role;S.staffShop=typeof sess.staffShop==='number'?sess.staffShop:-1;S.pinRole=sess.pinRole||'';
+  S.shop=S.staffShop>=0?S.staffShop:0;S.screen='app';S.tab=0;
+  _pendingDraft=loadDraftForRole();if(!_pendingDraft)_draftReady=true;
+  startAutoSync();doFetch();
+})();
 
 render();
 if(S.darkMode)document.body.classList.add('dark');
