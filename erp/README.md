@@ -1,43 +1,60 @@
 # Akshay Bakery ERP
 
-Replaces the Google Sheet backend of app.akshaybakery.com with a real PostgreSQL database (Supabase, free plan).
+Replaces the Google Sheet backend of app.akshaybakery.com with a real database on Cloudflare (free plan).
 ops.akshaybakery.com is a separate system and is not touched.
 
 ## How it fits together
-- **Database:** Supabase (PostgreSQL), free plan. Every table is protected by row-level security:
-  each login sees only what its role allows (shop staff: own shop only; no costs or suppliers).
-- **App:** static web app on GitHub Pages (app.akshaybakery.com), installable on phones, with offline autosave.
-- **Backups:** Supabase's free plan has no automatic backups, so a nightly Google Apps Script job copies
-  every table to your Google Drive (free; keeps 30 days).
+```
+Phone / tablet app  ──HTTPS──▶  Cloudflare Worker (API)  ──▶  Cloudflare D1 (database)
+(app.akshaybakery.com)          logins, roles, shop walls,          tables, stock ledger,
+                                rules, audit log, forecast          triggers that protect history
+                                        │
+Google Apps Script (your account) ◀─────┘  nightly copy of every table → Google Drive
+```
+- **Database:** Cloudflare D1. Cloudflare also keeps 7 days of point-in-time recovery.
+- **Worker:** the only thing allowed to touch the database. Checks the login, the role and the shop on every request,
+  and writes every change to the audit log in the same transaction.
+- **Backups:** `backup/BackupToDrive.gs` saves a full copy to your Google Drive every night (keeps 30 days).
+- **Deploys:** merging to `main` runs the tests and deploys automatically (GitHub Actions). Nothing is deployed by hand.
 
-## Modules (phase 1)
+## Modules
 | Module | Who | What it does |
 |---|---|---|
-| Daily production order | Shops → Production | Shops order tomorrow's stock from the central unit; the app suggests quantities; production approves and locks |
-| Dispatch | Production | What actually went to each shop (feeds the closing count) |
-| Closing count | Shops | Leftover, wastage and sold-out time per product → **item-wise sales without billing software** |
-| Stock & purchasing | Ordering, Production | Goods received add stock (weighted average cost), baking uses stock by recipe, reorder alerts, purchase orders, supplier balances |
+| Daily production order | Shops → Production | Shops order tomorrow's stock; the app suggests quantities; production approves and locks |
+| Dispatch | Production | What went to each shop, trip by trip (feeds the closing count automatically) |
+| Closing count | Shops | Leftover, wastage (with reason) and sold-out time per product → **item-wise sales without billing software** |
+| Stock & purchasing | Ordering, Production | Goods received add stock at weighted average cost; baking uses stock by recipe (+scrap); reorder alerts; purchase orders; supplier balances |
 | Recipes & costing | Production, Owner | Recipe per product, material cost per piece, margin |
-| Forecasting | All (own shop) | Tomorrow's quantity per product (same weekday, last 8 weeks, sold-out and wastage adjusted, festivals from last year) + raw materials to buy |
-| Daily cash & expenses | Shops, Owner | Cash vs counted sales check |
-| Audit | Owner | Every change, by whom, when |
+| Forecasting | Shops (own), Managers | Tomorrow's quantity per product: same weekday over 8 weeks, sold-out and wastage adjusted, festival jump from last year, + advance orders → raw materials to buy |
+| Daily cash & expenses | Shops, Owner | Owner sees money collected vs. what the counted sales say came in |
+| Users & audit | Owner | Logins per person/role, lockout after 5 wrong passwords, full change history |
 
-Stock is never a typed number: it's the sum of an append-only ledger. Mistakes are corrected with an adjustment entry, so the history can always be trusted.
+Rules the database itself enforces (even an administrator can't bypass them): stock history and received bills can't be
+edited or deleted (corrections are new entries); recorded batches are final; a closing count can't be submitted until
+every product is counted; the audit log can't be changed.
 
-## One-time setup (owner, about 10 minutes)
-1. Create a free account at supabase.com → **New project**. Name `akshay-erp`, region **Mumbai (ap-south-1)**.
-   Choose a strong database password and keep it safe (it is not needed in the app).
-2. **SQL Editor → New query** → paste all of `supabase/001_schema.sql` → **Run**. It should say "Success".
-3. **Project Settings → API**: copy the **Project URL** and the **publishable (anon) key** and send them to the developer.
-   These two are safe to put in a website. **Never** share the `service_role` / secret key or the database password.
-4. **Authentication → Users → Add user** for each login (e.g. `owner@akshaybakery.com`, `highway@…`, `mainroad@…`,
-   `production@…`, `ordering@…`, `hr@…`) with a strong password. Then in the SQL Editor:
-   ```sql
-   insert into profiles (id, display_name, role, shop_id)
-   select id, 'Owner', 'owner', null from auth.users where email = 'owner@akshaybakery.com';
-   -- shop logins: role 'shop' with shop_id 1 (Highway) or 2 (Mainroad)
-   ```
+## One-time setup (owner, about 15 minutes)
+1. **Cloudflare account** (free): dash.cloudflare.com → sign up.
+2. **Create the database:** Storage & Databases → D1 → **Create** → name `akshay-erp`, location **Asia-Pacific**.
+   Copy the **Database ID** and send it to the developer (not secret).
+3. **Deploy access for GitHub:** My Profile → API Tokens → **Create Token** → template **Edit Cloudflare Workers** →
+   add permission *Account → D1 → Edit* → Create. Copy the token.
+   Also copy your **Account ID** (Workers & Pages overview, right side).
+4. **GitHub:** repository → Settings → Secrets and variables → Actions → **New repository secret**:
+   `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID`. You never need to share the token with anyone.
+5. After the first deploy: Workers & Pages → `akshay-erp` → Settings → Variables and Secrets → add two **secrets**:
+   `SETUP_KEY` (any long random text, used once to create your owner login) and
+   `EXPORT_KEY` (another long random text, for the nightly backup).
+6. **Nightly backup:** follow the steps at the top of `backup/BackupToDrive.gs`.
+
+## Free-plan limits (checked Dec 2026)
+- D1: 500 MB per database, 5 million rows read and 100,000 written per day. A two-shop bakery uses a small fraction of this.
+- Workers: 100,000 requests per day; 10 ms CPU per request (passwords use 10,000 PBKDF2 rounds to fit; brute force is stopped by lockout).
 
 ## Tests
-`node erp/tests/schema.test.mjs` runs the full schema on an in-memory PostgreSQL with Supabase auth stubbed:
-permissions per role, stock ledger rules, closing count, cash check, production orders, forecast maths, costing, audit.
+```
+cd erp/worker && npm install && npm test
+```
+28 end-to-end tests run the real Worker on Cloudflare's local runtime with a real D1 database: logins and lockout,
+every role and shop wall, stock ledger rules, closing count, cash check, production orders, forecast maths
+(weekday weighting, sold-out uplift, festivals, advance orders), raw-material plan, costing, audit, backup export, CORS.

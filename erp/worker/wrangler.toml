@@ -1,0 +1,17 @@
+# Cloudflare Worker + D1 for the Akshay Bakery ERP.
+name = "akshay-erp"
+main = "src/index.js"
+compatibility_date = "2026-08-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "akshay-erp"
+database_id = "REPLACE_WITH_DATABASE_ID"   # from: npx wrangler d1 create akshay-erp
+migrations_dir = "migrations"
+
+[vars]
+ALLOWED_ORIGINS = "https://app.akshaybakery.com,http://localhost:8080"
+
+# Secrets (set once, never committed):
+#   npx wrangler secret put SETUP_KEY    -> used once to create the first owner login
+#   npx wrangler secret put EXPORT_KEY   -> used by the nightly Google Drive backup
