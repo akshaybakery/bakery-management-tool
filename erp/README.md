@@ -51,9 +51,19 @@ every product is counted; the audit log can't be changed.
 - D1: 500 MB per database, 5 million rows read and 100,000 written per day. A two-shop bakery uses a small fraction of this.
 - Workers: 100,000 requests per day; 10 ms CPU per request (passwords use 10,000 PBKDF2 rounds to fit; brute force is stopped by lockout).
 
+## The app (`erp/app`)
+A phone-first web app that installs to the home screen. Once merged it is served at
+**app.akshaybakery.com/erp/app/**, next to the current app, so both can run side by side during the switch.
+After the Worker's first deploy, put its address in `erp/app/config.js` (`apiBase`).
+- Everyone sees only their own screens (shop staff: closing count, tomorrow's order, cash, customer orders, own sales).
+- Everything typed is kept on the phone until saved; a refresh or an expired login loses nothing.
+- Without internet, the closing count, cash and orders are queued on the phone and sent automatically when back online.
+- First run shows a setup screen to create the owner login with the `SETUP_KEY`.
+
 ## Tests
 ```
-cd erp/worker && npm install && npm test
+cd erp/worker && npm install && npm test      # 28 API tests
+npm run test:app                                # 15 browser tests: the real app in Chrome against the Worker
 ```
 28 end-to-end tests run the real Worker on Cloudflare's local runtime with a real D1 database: logins and lockout,
 every role and shop wall, stock ledger rules, closing count, cash check, production orders, forecast maths

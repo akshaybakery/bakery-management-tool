@@ -5,7 +5,7 @@ name: ERP Worker
 
 on:
   pull_request:
-    paths: ['erp/worker/**', '.github/workflows/erp-worker.yml']
+    paths: ['erp/**', '.github/workflows/erp-worker.yml']
   push:
     branches: [main]
     paths: ['erp/worker/**', '.github/workflows/erp-worker.yml']
@@ -27,6 +27,8 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm test
+      - name: App in a real browser (Chrome) against the Worker
+        run: npm run test:app
 
   deploy:
     needs: test
